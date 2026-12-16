@@ -23,7 +23,7 @@ from cranfield import load_documents
 from improve import _build_doc_term_lookup, rank_bm25_rocchio
 from index import InvertedIndex
 from ranking import rank_bm25, rank_tfidf
-from textproc import tokenize
+from textproc import process, tokenize
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_INDEX_PATH = BASE_DIR / "results" / "index_stem.pkl"
@@ -176,7 +176,323 @@ def cli_loop(doc_map, index, doc_terms):
 
 
 def start_web(doc_map, index, doc_terms, host="127.0.0.1", port=8000):
-    """Start a lightweight stdlib HTTP server for UBaSearch."""
+    """Start a lightweight stdlib HTTP server with an advanced IR dashboard."""
+    idx_stats = index.stats()
+    benchmark_rows = [
+        ("TF-IDF Cosine (no stem)", "0.2044", "0.2542", "0.3096"),
+        ("TF-IDF Cosine (stemmed)", "0.2209", "0.2768", "0.3370"),
+        ("BM25 (no stem)", "0.2307", "0.2909", "0.3557"),
+        ("BM25 (stemmed)", "0.2387", "0.3146", "0.3724"),
+        ("BM25 + Rocchio PRF", "0.2573", "0.3387", "0.3895"),
+    ]
+    presets = [
+        ("Ranked: Similarity Laws", "bm25", "what similarity laws must be obeyed when constructing aeroelastic models"),
+        ("Rocchio: Heated Aircraft", "rocchio", "structural and aeroelastic problems associated with flight of high speed aircraft"),
+        ("Phrase: Heat Transfer", "boolean", '"heat transfer"'),
+        ("Boolean: Boundary Layer", "boolean", '"boundary layer" AND NOT laminar'),
+    ]
+
+    css = """
+    :root {
+      --bg: #f4f6f8;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --header: #111827;
+      --border: #d8dee6;
+      --text: #111827;
+      --muted: #52606d;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --accent-soft: #eff6ff;
+      --mark: #fef08a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .topbar {
+      background: var(--header);
+      color: #ffffff;
+      border-bottom: 3px solid var(--accent);
+      padding: 0.9rem 1.5rem;
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .brand-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand-sub {
+      font-size: 0.82rem;
+      color: #9ca3af;
+    }
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .pill {
+      background: #1f2937;
+      border: 1px solid #374151;
+      color: #e5e7eb;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+      padding: 0.25rem 0.55rem;
+      border-radius: 4px;
+    }
+    .container {
+      max-width: 1240px;
+      margin: 1.25rem auto 2.5rem;
+      padding: 0 1.25rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 1.25rem;
+      align-items: start;
+    }
+    @media (max-width: 920px) {
+      .container { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1rem 1.15rem;
+      margin-bottom: 1rem;
+    }
+    .search-form {
+      display: grid;
+      grid-template-columns: 1fr auto auto auto;
+      gap: 0.5rem;
+    }
+    @media (max-width: 720px) {
+      .search-form { grid-template-columns: 1fr; }
+    }
+    input[type="text"], select {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.6rem 0.75rem;
+      font-size: 0.95rem;
+      background: #ffffff;
+      color: var(--text);
+    }
+    input[type="text"]:focus, select:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+    button.btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent);
+      border-radius: 4px;
+      padding: 0.6rem 1.1rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.btn-primary:hover { background: var(--accent-hover); }
+    .presets {
+      margin-top: 0.75rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .preset-link {
+      text-decoration: none;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid #bfdbfe;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.78rem;
+    }
+    .preset-link:hover { background: #dbeafe; }
+    .results-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding-bottom: 0.65rem;
+      margin-bottom: 0.85rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .result-item {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 4px;
+      padding: 0.85rem 1rem;
+      margin-bottom: 0.75rem;
+      background: var(--surface);
+    }
+    .result-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+    .result-title {
+      font-size: 1.02rem;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 0.2rem;
+    }
+    .rank-tag {
+      display: inline-block;
+      background: var(--header);
+      color: #ffffff;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      padding: 0.1rem 0.4rem;
+      border-radius: 3px;
+      margin-right: 0.4rem;
+    }
+    .score-box {
+      text-align: right;
+      min-width: 96px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .score-bar-bg {
+      height: 5px;
+      background: #e5e7eb;
+      border-radius: 2px;
+      margin-top: 0.25rem;
+      overflow: hidden;
+    }
+    .score-bar-fill {
+      height: 100%;
+      background: var(--accent);
+    }
+    .result-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 0.45rem;
+      font-family: var(--mono);
+    }
+    .snippet {
+      font-size: 0.92rem;
+      color: #1f2937;
+    }
+    mark {
+      background: var(--mark);
+      color: #111827;
+      padding: 0 2px;
+      border-radius: 2px;
+      font-weight: 600;
+    }
+    details.full-abs {
+      margin-top: 0.5rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    details.full-abs summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-weight: 500;
+    }
+    details.full-abs p {
+      margin: 0.45rem 0 0;
+      padding: 0.6rem;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--text);
+    }
+    .side-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 0 0 0.6rem;
+      padding-bottom: 0.4rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.35rem 0.5rem;
+      font-size: 0.85rem;
+    }
+    .kv-val {
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+    .token-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.4rem;
+    }
+    .token-chip {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      background: var(--accent-soft);
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+      padding: 0.15rem 0.45rem;
+      border-radius: 3px;
+    }
+    table.bench {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+    table.bench th, table.bench td {
+      padding: 0.35rem 0.25rem;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+    }
+    table.bench th:first-child, table.bench td:first-child {
+      text-align: left;
+    }
+    table.bench tr.active-row {
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+    .alert {
+      padding: 0.75rem 0.9rem;
+      border-radius: 4px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+      font-size: 0.9rem;
+    }
+    .syntax-list {
+      margin: 0;
+      padding-left: 1.1rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .syntax-list code {
+      font-family: var(--mono);
+      color: var(--text);
+      background: var(--surface-alt);
+      padding: 0.05rem 0.25rem;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+    }
+    """
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -186,49 +502,163 @@ def start_web(doc_map, index, doc_terms, host="127.0.0.1", port=8000):
             mode = params.get("mode", ["bm25"])[0]
             if mode not in ("bm25", "tfidf", "rocchio", "boolean"):
                 mode = "bm25"
+            try:
+                top_k = int(params.get("k", ["10"])[0])
+            except ValueError:
+                top_k = 10
+            if top_k not in (10, 20, 50):
+                top_k = 10
 
-            body_parts = [
-                "<!doctype html><html><head><meta charset='utf-8'>",
-                "<title>UBaSearch — Cranfield Mini Search Engine</title>",
-                "<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.5}"
-                "input[type=text]{width:65%;padding:.5rem;font-size:1rem}select,button{padding:.5rem;font-size:1rem}"
-                ".item{margin:1rem 0;padding:.75rem;border:1px solid #ddd;border-radius:6px}"
-                ".meta{color:#555;font-size:.9rem}mark{background:#fff3a8;padding:0 2px}</style>",
-                "</head><body>",
-                "<h1>UBaSearch</h1>",
-                "<form method='get' action='/'>",
-                f"<input type='text' name='q' value='{html.escape(q)}' placeholder='Enter query or Boolean/phrase query...'> ",
-                "<select name='mode'>",
+            processed_tokens = process(q, stop=index.stop, stem=index.stem) if q.strip() else []
+
+            body = [
+                "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
+                "<meta name='viewport' content='width=device-width, initial-scale=1'>",
+                "<title>UBaSearch — Cranfield IR Dashboard</title>",
+                f"<style>{css}</style></head><body>",
+                "<header class='topbar'><div class='topbar-inner'>",
+                "<div><div class='brand-title'>UBaSearch</div>"
+                "<div class='brand-sub'>Cranfield 1400 Information Retrieval Dashboard</div></div>",
+                "<div class='status-strip'>"
+                f"<span class='pill'>DOCS: {index.N}</span>"
+                f"<span class='pill'>VOCAB: {idx_stats['vocabulary_size']}</span>"
+                f"<span class='pill'>POSTINGS: {idx_stats['postings']}</span>"
+                f"<span class='pill'>STEMMING: {'ON' if index.stem else 'OFF'}</span>"
+                "</div></div></header>",
+                "<main class='container'>",
+                "<section>",
+                "<div class='card'>",
+                "<form class='search-form' method='get' action='/'>",
+                f"<input type='text' name='q' value='{html.escape(q)}' placeholder='Enter natural-language, Boolean (AND/OR/NOT), or &quot;phrase&quot; query...'>",
+                "<select name='mode' aria-label='Retrieval model'>",
             ]
             for m_id, m_label in [
-                ("bm25", "BM25 (Ranked)"),
-                ("tfidf", "TF-IDF Cosine (Ranked)"),
+                ("bm25", "BM25 (k1=1.2, b=0.75)"),
+                ("tfidf", "TF-IDF Cosine"),
                 ("rocchio", "BM25 + Rocchio PRF"),
                 ("boolean", "Boolean / Phrase"),
             ]:
                 sel = " selected" if mode == m_id else ""
-                body_parts.append(f"<option value='{m_id}'{sel}>{m_label}</option>")
-            body_parts.append("</select> <button type='submit'>Search</button></form>")
+                body.append(f"<option value='{m_id}'{sel}>{m_label}</option>")
+            body.append("</select><select name='k' aria-label='Results count'>")
+            for k_val in (10, 20, 50):
+                sel = " selected" if top_k == k_val else ""
+                body.append(f"<option value='{k_val}'{sel}>Top {k_val}</option>")
+            body.append("</select><button class='btn-primary' type='submit'>Search</button></form>")
+
+            body.append("<div class='presets'><span>Sample queries:</span>")
+            for label, p_mode, p_q in presets:
+                href = "/?" + urllib.parse.urlencode({"q": p_q, "mode": p_mode, "k": top_k})
+                body.append(f"<a class='preset-link' href='{href}'>{html.escape(label)}</a>")
+            body.append("</div></div>")
 
             if "q" in params:
-                results, err, ms = run_search(q, mode, doc_map, index, doc_terms)
+                results, err, ms = run_search(q, mode, doc_map, index, doc_terms, top_k=top_k)
+                body.append("<div class='card'>")
                 if err:
-                    body_parts.append(f"<p><strong>{html.escape(err)}</strong></p>")
+                    body.append(f"<div class='alert'>{html.escape(err)}</div>")
                 else:
                     total = results[0]["total_hits"]
-                    body_parts.append(
-                        f"<p class='meta'>Showing top {len(results)} of {total} hits ({ms:.1f} ms)</p>"
+                    max_score = max((r["score"] for r in results if r["score"] is not None), default=1.0) or 1.0
+                    body.append(
+                        "<div class='results-header'>"
+                        f"<span>Showing top <strong>{len(results)}</strong> of <strong>{total}</strong> matching documents</span>"
+                        f"<span>Mode: <strong>{html.escape(mode.upper())}</strong> &middot; {ms:.2f} ms</span>"
+                        "</div>"
                     )
                     for rank, r in enumerate(results, start=1):
-                        score_str = f" &middot; score {r['score']:.4f}" if r["score"] is not None else ""
-                        snip = make_snippet(r["doc"], q, highlight_html=True)
-                        body_parts.append(
-                            f"<div class='item'><div><strong>{rank}. {html.escape(r['title'])}</strong></div>"
-                            f"<div class='meta'>Doc #{r['doc_id']}{score_str}</div>"
-                            f"<div>{snip}</div></div>"
+                        doc = r["doc"]
+                        author = doc.get("A", "").strip() or "Unknown author"
+                        source = doc.get("B", "").strip() or "No source"
+                        abstract = doc.get("W", "").strip() or "(no abstract)"
+                        snip = make_snippet(doc, q, highlight_html=True)
+
+                        score_html = ""
+                        if r["score"] is not None:
+                            pct = min(100, max(4, int((r["score"] / max_score) * 100)))
+                            score_html = (
+                                "<div class='score-box'>"
+                                f"<div>{r['score']:.4f}</div>"
+                                f"<div class='score-bar-bg'><div class='score-bar-fill' style='width:{pct}%'></div></div>"
+                                "</div>"
+                            )
+
+                        body.append(
+                            "<article class='result-item'>"
+                            "<div class='result-top'>"
+                            f"<div class='result-title'><span class='rank-tag'>#{rank}</span>{html.escape(r['title'])}</div>"
+                            f"{score_html}"
+                            "</div>"
+                            f"<div class='result-meta'>Doc #{r['doc_id']} &middot; {html.escape(author)} &middot; {html.escape(source)}</div>"
+                            f"<div class='snippet'>{snip}</div>"
+                            f"<details class='full-abs'><summary>View full abstract</summary><p>{html.escape(abstract)}</p></details>"
+                            "</article>"
                         )
-            body_parts.append("</body></html>")
-            page = "\n".join(body_parts).encode("utf-8")
+                body.append("</div>")
+            else:
+                body.append(
+                    "<div class='card'>"
+                    "<h3 class='side-title'>Ready to Search</h3>"
+                    "<p style='margin:0;color:var(--muted);font-size:0.92rem;'>"
+                    "Enter a query above or click one of the sample queries to test BM25, TF-IDF cosine, "
+                    "Rocchio pseudo-relevance feedback, or Boolean and quoted phrase search against the Cranfield 1400 index."
+                    "</p></div>"
+                )
+
+            body.append("</section><aside>")
+
+            # Query pipeline inspector
+            body.append("<div class='card'><h3 class='side-title'>Query Pipeline Inspector</h3>")
+            if processed_tokens:
+                chips = "".join(f"<span class='token-chip'>{html.escape(t)}</span>" for t in processed_tokens)
+                body.append(
+                    f"<div style='font-size:0.82rem;color:var(--muted);'>Index terms ({len(processed_tokens)}):</div>"
+                    f"<div class='token-list'>{chips}</div>"
+                )
+            else:
+                body.append("<div style='font-size:0.82rem;color:var(--muted);'>Run a query to inspect its tokenised and stemmed index terms.</div>")
+            body.append("</div>")
+
+            # Index & Model parameters
+            body.append(
+                "<div class='card'><h3 class='side-title'>Index &amp; Model Configuration</h3>"
+                "<div class='kv-grid'>"
+                f"<span>Documents (N)</span><span class='kv-val'>{index.N}</span>"
+                f"<span>Avg Doc Length</span><span class='kv-val'>{index.avg_dl:.1f}</span>"
+                f"<span>Total Tokens</span><span class='kv-val'>{index.total_tokens}</span>"
+                "<span>BM25 Parameters</span><span class='kv-val'>k1=1.2, b=0.75</span>"
+                "<span>Rocchio PRF</span><span class='kv-val'>k=10, m=10, w=0.5</span>"
+                "</div></div>"
+            )
+
+            # Benchmark table
+            body.append(
+                "<div class='card'><h3 class='side-title'>Cranfield 225-Query Benchmark</h3>"
+                "<table class='bench'><thead><tr><th>Model</th><th>P@10</th><th>MAP</th><th>nDCG@10</th></tr></thead><tbody>"
+            )
+            for name, p10, map_v, ndcg_v in benchmark_rows:
+                cls_attr = " class='active-row'" if (
+                    (mode == "bm25" and name == "BM25 (stemmed)")
+                    or (mode == "tfidf" and name == "TF-IDF Cosine (stemmed)")
+                    or (mode == "rocchio" and name == "BM25 + Rocchio PRF")
+                ) else ""
+                body.append(f"<tr{cls_attr}><td>{name}</td><td>{p10}</td><td>{map_v}</td><td>{ndcg_v}</td></tr>")
+            body.append("</tbody></table></div>")
+
+            # Boolean syntax reference
+            body.append(
+                "<div class='card'><h3 class='side-title'>Boolean &amp; Phrase Syntax</h3>"
+                "<ul class='syntax-list'>"
+                "<li><code>term1 AND term2</code> — both terms required</li>"
+                "<li><code>term1 OR term2</code> — either term matches</li>"
+                "<li><code>NOT term</code> or <code>a AND NOT b</code> — exclusion</li>"
+                "<li><code>&quot;exact phrase&quot;</code> — consecutive positions</li>"
+                "<li><code>(a OR b) AND c</code> — grouped precedence</li>"
+                "</ul></div>"
+            )
+
+            body.append("</aside></main></body></html>")
+            page = "\n".join(body).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(page)))
