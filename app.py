@@ -23,7 +23,7 @@ from cranfield import load_documents
 from improve import _build_doc_term_lookup, rank_bm25_rocchio
 from index import InvertedIndex
 from ranking import rank_bm25, rank_tfidf
-from textproc import process, tokenize
+from textproc import process
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_INDEX_PATH = BASE_DIR / "results" / "index_stem.pkl"
@@ -49,7 +49,8 @@ def make_snippet(doc, query_text, window=25, highlight_html=False):
     if not abstract:
         return "(no abstract)"
     words = abstract.split()
-    q_tokens = set(tokenize(query_text)) - {"and", "or", "not"}
+    # Stop words (including and/or/not) are never highlighted.
+    q_tokens = set(process(query_text, stem=False))
 
     # Centre the ~25-word snippet around the first matching query term.
     hit_idx = 0

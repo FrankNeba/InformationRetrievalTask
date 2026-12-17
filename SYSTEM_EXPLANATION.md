@@ -38,7 +38,7 @@ Reads the three Cranfield files:
 Provides a single shared pipeline `process(text, stop=True, stem=True)` used identically for both documents and queries:
 1. **Tokenisation:** Lower-cases text and extracts alphanumeric tokens with `re.findall(r"[a-z0-9]+", text.lower())`.
 2. **Stop-word removal:** Drops the 198 English stop words from `data/english_stopwords.txt` when `stop=True`.
-3. **Porter stemming:** Applies Porter's stemming algorithm when `stem=True` (using `nltk.stem.PorterStemmer` if available, or the built-in pure-Python Porter 1980 stemmer) with a memoised `_STEM_CACHE` dictionary for speed.
+3. **Porter stemming:** Applies Porter's stemming algorithm when `stem=True` (the built-in pure-Python Porter 1980 stemmer, so results match on every machine) with a memoised `_STEM_CACHE` dictionary for speed.
 
 ### 2.3 Positional Inverted Index (`index.py` — Milestone M2)
 `InvertedIndex` builds and stores:
@@ -102,6 +102,8 @@ All results below were produced by `python3 run_experiments.py` on the 225 Cranf
 1. **BM25 outperforms TF-IDF** across every metric (e.g., `+0.0378` MAP with stemming) due to non-linear TF saturation ($k_1 = 1.2$) and length normalisation ($b = 0.75$).
 2. **Porter stemming improves both models** (`+0.0226` MAP for TF-IDF; `+0.0237` MAP for BM25) by conflating morphological variants (e.g., *flexibility/flexible*, *deviations/deviate*, *aerofoils/aerofoil*), though it occasionally hurts when distinct technical senses share a stem.
 3. **Rocchio PRF improves the BM25 baseline** from MAP `0.3146` to `0.3387` (`+0.0241`), P@10 from `0.2387` to `0.2573`, and nDCG@10 from `0.3724` to `0.3895`, improving **127** queries, hurting **94**, and leaving **4** unchanged.
+
+With only codes `1..3` counted as relevant (as in `starter.py`), MAP is 0.2442, 0.2633, 0.2758, 0.2932 and 0.3148 for the five runs; the ordering is unchanged.
 
 ---
 

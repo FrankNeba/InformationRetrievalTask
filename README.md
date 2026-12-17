@@ -4,7 +4,7 @@ A complete Python 3 Information Retrieval system built on the **Cranfield 1400**
 
 ## Requirements
 
-- **Python 3.10+** (standard library only; `nltk` is optional — `textproc.py` automatically uses `nltk.stem.PorterStemmer` if installed and falls back to a pure-Python Porter 1980 stemmer otherwise).
+- **Python 3.10+**, standard library only (no packages to install).
 
 ## Project Structure
 
@@ -32,7 +32,7 @@ ubasearch/
 cd ubasearch
 python3 run_experiments.py
 ```
-This builds all three index configurations, saves `results/index_nostem.pkl`, `results/index_stem.pkl`, and `results/index_stem.json`, prints the index statistics and evaluation tables, and writes per-query AP CSV files to `results/`.
+This builds all three index configurations, saves `results/index_nostem.pkl`, `results/index_stem.pkl`, and `results/index_stem.json`, prints the index statistics and evaluation tables (with relevance codes 1–4, then 1–3 as a comparison), and writes per-query AP CSV files to `results/`.
 
 ### 2. Run the Test Suite
 ```bash

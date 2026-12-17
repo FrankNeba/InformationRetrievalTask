@@ -92,6 +92,13 @@ def main():
             f"{summary['nDCG@10']:8.4f} {dt:6.2f}s"
         )
 
+    # Sensitivity check: starter.py counts only codes 1..3 as relevant.
+    print("\n=== Same Runs With Codes 1..3 Relevant ===")
+    print(f"{'Configuration':44s} {'P@10':>8s} {'MAP':>8s} {'nDCG@10':>8s}")
+    for label, _, fn in runs:
+        summary, _ = evaluate_queries(queries, qrels, fn, max_code=3)
+        print(f"{label:44s} {summary['P@10']:8.4f} {summary['MAP']:8.4f} {summary['nDCG@10']:8.4f}")
+
     # Stemming error analysis: BM25 stemmed vs BM25 unstemmed
     bm25_no = all_per_query["bm25_nostem.csv"]
     bm25_st = all_per_query["bm25_stem.csv"]

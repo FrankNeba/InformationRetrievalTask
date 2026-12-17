@@ -1,7 +1,7 @@
 """Text processing pipeline: tokenisation, stop-word removal, Porter stemming.
 
-Uses NLTK's PorterStemmer when available, with a standard pure-Python Porter
-(1980) stemmer fallback so the pipeline runs with zero external dependencies.
+Uses a pure-Python Porter (1980) stemmer, so the pipeline needs no external
+dependencies and gives the same results on every machine.
 """
 
 import re
@@ -171,16 +171,9 @@ class _PurePorterStemmer:
         return w
 
 
-def _make_stemmer():
-    # Prefer NLTK's PorterStemmer if installed; fall back to pure-Python Porter 1980.
-    try:
-        from nltk.stem import PorterStemmer
-        return PorterStemmer()
-    except ImportError:
-        return _PurePorterStemmer()
-
-
-_STEMMER = _make_stemmer()
+# Always use the built-in stemmer: NLTK's default mode stems a few words
+# differently, which would change the reported figures from machine to machine.
+_STEMMER = _PurePorterStemmer()
 # Memoise stems so repeated words across 1,400 abstracts are stemmed only once.
 _STEM_CACHE = {}
 _STOPWORDS = load_stopwords()
